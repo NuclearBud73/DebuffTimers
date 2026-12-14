@@ -1,0 +1,7 @@
+## Interface: 11200
+## Title: Debuff Timers
+## Version: 2.1.0
+## Notes: Standalone target debuff timers. Type /dt.
+## SavedVariablesPerCharacter: DebuffTimersDB
+Spells.lua
+DebuffTimers.lua
