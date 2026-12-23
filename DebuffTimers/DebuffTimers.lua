@@ -5,6 +5,17 @@ local spells,byName,bars,checks={},{},{},{}
 local elapsed,combo,comboTime=0,0,-10
 local function say(s) DEFAULT_CHAT_FRAME:AddMessage("|cff52dfccDebuff Timers|r  "..s) end
 local active,pending={},{}
+local auraEvents=false
+local function normalize(id)
+ if type(id)~="string" or id=="" then return nil end
+ local key=string.gsub(string.lower(id),"^0x","")
+ key=string.gsub(key,"^0+","")
+ if key~="" then return key end
+end
+local function guid(token)
+ local _,id=UnitExists(token)
+ return normalize(id) or (UnitGUID and normalize(UnitGUID(token)))
+end
 local function add(n,d,ranks,selfOnly)
  local x={name=n,seconds=d,ranks=ranks,selfOnly=selfOnly}
  table.insert(spells,x)
@@ -195,8 +206,77 @@ local function checkBite(cp,now)
   bite=nil
  end
 end
-local harvestAt
+local harvestAt,ownHarvest
+-- Only the selected unit feeds render(). Park absolute deadlines by GUID,
+-- including casts received just before the next 100 ms tooltip scan.
+local parked,currentID={},nil
+local function parkTarget()
+ if not currentID then return end
+ local now=GetTime()
+ for k,p in pairs(pending) do
+  if p.source and now-p.at<=1.5 then
+   p.seconds=p.seconds or duration(byName[k],p.source)
+   p.parked=true
+  else
+   pending[k]=nil
+  end
+ end
+ if next(active) or next(pending) then
+  parked[currentID]={bars=active,casts=pending}
+ end
+end
+local function pruneTargets(now)
+ for id,state in pairs(parked) do
+  for k,b in pairs(state.bars) do
+   if b.finish<=now or not db.on[k] then state.bars[k]=nil end
+  end
+  for k,p in pairs(state.casts) do
+   if p.at+p.seconds<=now or not db.on[k] then state.casts[k]=nil end
+  end
+  if not next(state.bars) and not next(state.casts) then parked[id]=nil end
+ end
+end
+-- A tooltip identifies the effect, never the caster. Require an application
+-- on this target before admitting a visible aura to the timer list.
+local function auraCast(id,caster,target,ms)
+ caster=normalize(caster)
+ target=normalize(target)
+ if not caster or not target then return end
+ local mine=caster==guid("player")
+ local away=parked[target]
+ if target~=currentID and not away and not mine then return end
+ local name,_,icon
+ if SpellInfo then name,_,icon=SpellInfo(id) end
+ if not name and GetSpellRecField then name=GetSpellRecField(id,"name") end
+ if not name then return end
+ if name=="Dark Harvest" and target==currentID then ownHarvest=mine end
+ local x=selected(name,icon or "")
+ if not x then return end
+ -- A projectile can land after the player has already switched targets.
+ if target~=currentID and not away then
+  away={bars={},casts={}}
+  parked[target]=away
+ end
+ local k=x.name
+ local timers=away and away.bars or active
+ local casts=away and away.casts or pending
+ if timers[k] and timers[k].lock then return end
+ if mine then
+  ms=tonumber(ms)
+  local now=GetTime()
+  local seconds=ms and ms>0 and ms/1000 or nil
+  if away then
+   seconds=seconds or (timers[k] and timers[k].d) or x.ranks[x.rank] or x.seconds
+  end
+  casts[k]={at=now,seconds=seconds,source=name,parked=away~=nil}
+ elseif timers[k] or casts[k] then
+  -- A shared aura can change hands without disappearing between scans.
+  timers[k]=nil casts[k]=nil
+ end
+end
 local function reset()
+ currentID=nil
+ ownHarvest=nil
  harvestAt=nil
  shortSting=-1
  bite=nil lastCP=0 spentAt=-10
@@ -204,8 +284,16 @@ local function reset()
 end
 local function scan()
  scanPlayer()
+ local id=guid("target")
+ if id~=currentID then parkTarget() reset() end
  if not UnitExists("target") or UnitIsDeadOrGhost("target") or not UnitCanAttack("player","target") then
+  if id then parked[id]=nil end
   reset() return
+ end
+ currentID=id
+ local state=parked[id]
+ if state then
+  active=state.bars pending=state.casts parked[id]=nil
  end
  unit=UnitName("target")
  local now=GetTime()
@@ -218,19 +306,23 @@ local function scan()
   local icon,count=UnitDebuff("target",i)
   if not icon then break end
   local n=read(i)
-  if class=="WARLOCK" and n=="Dark Harvest" then harvesting=true end
+  if class=="WARLOCK" and n=="Dark Harvest" and ownHarvest then harvesting=true end
   local x=n and selected(n,icon)
   if x then
    local k=x.name
    local b=active[k]
    count=math.max(1,count or 1)
-   if b and b.source=="Pounce Bleed" and n=="Pounce" then
+   local p=pending[k]
+   if p and now-p.at>(p.parked and p.seconds or 1.5) then pending[k]=nil p=nil end
+   if p and p.source=="Pounce Bleed" and n=="Pounce" then
+    -- Wait for the bleed slot.
+   elseif b and b.source=="Pounce Bleed" and n=="Pounce" then
     -- The longer bleed takes priority over the initial stun.
-   elseif not b or (not b.lock and (not b.seen or n=="Pounce Bleed")) then
-    if not b or count>b.count or n~=b.source or (pending[k] and pending[k]>=now) then
-     local d=duration(x,n)
+   elseif (p or (b and b.source==n)) and (not b or (not b.lock and not b.seen)) then
+    if p then
+     local d=p.seconds or duration(x,n)
      if bite and b and b==bite[k] and now-bite.time<=0.55 then d=b.d end
-     b={finish=now+d,d=d,source=n}
+     b={finish=p.at+d,d=d,source=n}
      active[k]=b
     end
     pending[k]=nil
@@ -238,9 +330,15 @@ local function scan()
    end
   end
  end
- for k,b in pairs(active) do
-  if (b.lock and b.finish<=now) or (not b.lock and not b.seen) then active[k]=nil pending[k]=nil end
+ for k,p in pairs(pending) do
+  -- On return, validate a parked cast once against the current aura list.
+  p.parked=nil
+  if now-p.at>1.5 then pending[k]=nil end
  end
+ for k,b in pairs(active) do
+  if b.finish<=now or (not b.lock and not b.seen) then active[k]=nil end
+ end
+ if not harvesting and harvestAt then ownHarvest=nil end
  if harvesting and harvestAt then
   -- During the visible channel, each tick interval is 70% of normal.
   for k in pairs(affliction) do
@@ -566,6 +664,7 @@ local function showProfile()
  profileLabel:SetText(db.profile)
  for _,c in ipairs(checks) do c:SetChecked(db.on[c.key] or false) end
  -- Keep live countdowns for common selections, including dismissed warnings.
+ pruneTargets(GetTime())
  for k in pairs(active) do if not db.on[k] then active[k]=nil end end
  for k in pairs(playerEffects) do if not db.on[k] then playerEffects[k]=nil end end
  pending={}
@@ -806,18 +905,23 @@ local function init()
  SLASH_DEBUFFTIMERS1="/dt" SLASH_DEBUFFTIMERS2="/debufftimers"
  SlashCmdList.DEBUFFTIMERS=command
  learn()
+ local ok,v=pcall(GetCVar,"NP_EnableAuraCastEvents")
+ if ok and tostring(v)=="1" and (SpellInfo or GetSpellRecField) and guid("player") then
+  f:RegisterEvent("AURA_CAST_ON_OTHER")
+  auraEvents=true
+ end
  ready=true
  render()
  if not db.started then db.started=true menu:Show() end
  say("Use /dt for "..class.." timers.")
 end
--- Only schedule refreshes of auras already present. scan() verifies them.
+-- Without aura events, inferred refreshes require a previously owned aura.
 local fireHits={Fireball=true,Pyroblast=true,Scorch=true,["Fire Blast"]=true,
  ["Blast Wave"]=true,Flamestrike=true}
 local frostHits={Frostbolt=true,["Frost Nova"]=true,["Cone of Cold"]=true,
  Blizzard=true,Icicles=true}
 local function refresh(key,now)
- if db.on[key] and active[key] then pending[key]=now+0.5 end
+ if db.on[key] and active[key] and not pending[key] then pending[key]={at=now} end
 end
 local function mageHit(msg,now)
  if event~="CHAT_MSG_SPELL_SELF_DAMAGE" then
@@ -890,14 +994,17 @@ local function combat(msg)
  end
  if not unit or not msg or not string.find(msg,unit,1,true) then return end
  local now=GetTime()
- if class=="MAGE" then mageHit(msg,now) else classHit(msg,now) end
+ if not auraEvents then
+  if class=="MAGE" then mageHit(msg,now) else classHit(msg,now) end
+ end
  if class=="DRUID" and event=="CHAT_MSG_SPELL_SELF_DAMAGE" then
   if string.find(msg,"Your Ferocious Bite hits "..unit.." for ",1,true)==1
    or string.find(msg,"Your Ferocious Bite crits "..unit.." for ",1,true)==1 then
    beginBite(now)
   end
  end
- if string.find(msg,"interrupt "..unit,1,true) then
+ if (event=="CHAT_MSG_SPELL_SELF_DAMAGE" or event=="CHAT_MSG_SPELL_PET_DAMAGE")
+  and string.find(msg,"interrupt "..unit.."'s ",1,true) then
   local k=event=="CHAT_MSG_SPELL_PET_DAMAGE" and "Spell Lock" or "Counterspell"
   local x=byName[k]
   if x and db.on[k] then
@@ -906,18 +1013,14 @@ local function combat(msg)
   end
   return
  end
- local _,_,n=string.find(msg,"^(.+) is afflicted by (.+)")
- if n and n~=unit then return end
- for k,b in pairs(active) do
-  if not b.lock then
-   local name=b.source
-   if (name~="Chilled" and (string.find(msg,unit.." is afflicted by "..name..".",1,true)
-    or string.find(msg,unit.." is afflicted by "..name.." (",1,true))
-    or string.find(msg,"You perform "..k.." on "..unit,1,true)
-    or string.find(msg,"Your "..k.." hits "..unit.." for ",1,true)==1
-    or string.find(msg,"Your "..k.." crits "..unit.." for ",1,true)==1) then
-    pending[k]=now+1.5
-   end
+ if auraEvents or (event~="CHAT_MSG_SPELL_SELF_DAMAGE" and event~="CHAT_MSG_SPELL_SELF_BUFF") then return end
+ -- Plain 1.12 has no caster on "is afflicted by" lines.
+ for k,on in pairs(db.on) do
+  if on and (msg=="You perform "..k.." on "..unit.."."
+   or msg=="You cast "..k.." on "..unit.."."
+   or string.find(msg,"Your "..k.." hits "..unit.." for ",1,true)==1
+   or string.find(msg,"Your "..k.." crits "..unit.." for ",1,true)==1) then
+   pending[k]={at=now}
   end
  end
 end
@@ -937,10 +1040,13 @@ f:RegisterEvent("CHAT_MSG_SPELL_PERIODIC_HOSTILEPLAYER_DAMAGE")
 f:SetScript("OnEvent",function()
  if event=="PLAYER_LOGIN" then if not ready then init() end return end
  if not ready then return end
- if event=="PLAYER_ENTERING_WORLD" then restoreNextFrame=true
+ if event=="AURA_CAST_ON_OTHER" then auraCast(arg1,arg2,arg3,arg8)
+ elseif event=="PLAYER_ENTERING_WORLD" then parked={} reset() restoreNextFrame=true
  elseif event=="PLAYER_LOGOUT" then finishTimerDrag() finishDrag()
  elseif event=="PLAYER_REGEN_DISABLED" then stopTest()
- elseif event=="PLAYER_TARGET_CHANGED" then reset() scan() render()
+ elseif event=="PLAYER_TARGET_CHANGED" then
+  if not currentID then reset() end
+  scan() render()
  elseif event=="SPELLS_CHANGED" then learn()
  elseif event=="CHARACTER_POINTS_CHANGED" then updateTalents()
  else combat(arg1) end
@@ -955,7 +1061,7 @@ f:SetScript("OnUpdate",function()
  elapsed=elapsed+arg1
  if elapsed>=0.1 then
   elapsed=0
-  if GetTime()>=nextTalentCheck then updateTalents() end
+  if GetTime()>=nextTalentCheck then updateTalents() pruneTargets(GetTime()) end
   scan()
   render()
  end

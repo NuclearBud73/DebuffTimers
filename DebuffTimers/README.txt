@@ -1,9 +1,10 @@
-Debuff Timers 2.2.1 | English OctoWoW 1.12 | Standalone
+Debuff Timers 2.2.3 | English OctoWoW 1.12 | Standalone
 
 Install
 Close the game. Replace the DebuffTimers folder in Interface/AddOns. Check
 that Interface/AddOns/DebuffTimers/DebuffTimers.toc is directly inside it.
-Disable OctoTimers if present. No client extensions or other addons required.
+Disable OctoTimers if present. For full caster tracking, use SuperWoW and
+Nampower with NP_EnableAuraCastEvents enabled. No other addon is required.
 Settings are per character. Existing selections are retained. New entries
 start unchecked unless previously selected as custom timers of the same name.
 
@@ -90,10 +91,14 @@ hits can refresh visible Deep Wounds. Includes Revenge Stun, Shield Bash
 silence, Improved Pummel slow, Mortal Strike and Sunder Armor stacks.
 
 Accuracy limits
-Enemy timers are estimates based on local spell data and English combat
-messages. The client gives the addon visible stacks but no reliable caster
-or remaining time on enemies. Retargeting assumes a fresh application.
-Another player, hidden effects, downranking, diminishing returns, missing
-messages or an unreported same-stack refresh can affect accuracy. Pet and
-caster ownership cannot always be distinguished. Player buffs use actual
-client remaining time. This release was tested with simulated client events.
+Only the current target shows enemy timers and warnings. With unit GUIDs,
+switching targets preserves your deadlines and dismissed warnings. Returning
+checks that each effect is still visible and has time left. Memory clears
+on entering the world or reloading the UI. Without GUIDs, changing targets
+clears timers to avoid confusing enemies with the same name.
+A new cast of the same effect by someone else
+clears the timer, even if both copies can coexist. The client reports
+some durations directly. Others use the estimates described above.
+Without caster events, only explicit personal combat messages can start
+enemy timers. Effects with no such message may be missed. Player buffs
+and interrupt lockouts are tracked separately. Tested with simulated events.
