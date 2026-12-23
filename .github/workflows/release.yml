@@ -1,0 +1,32 @@
+name: Release DebuffTimers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - DebuffTimers/DebuffTimers.toc
+      - .github/workflows/release.yml
+      - .github/scripts/release.py
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: debufftimers-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verify ZIP and publish only newer versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py
