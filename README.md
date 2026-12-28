@@ -2,6 +2,12 @@
 
 Track your debuffs on the current target and your own timed buffs in OctoWoW. Type `/dt` to choose which effects to watch.
 
+## Version 2.2.9
+
+Open `/dt` and select **Consumables** to enable reminders. Choose Monitor or Ignore when you use a recognized item. Set the warning time from 1 to 60 minutes, uncheck an item to pause monitoring, or click the minus button to remove it.
+
+The addon remembers your choices per character and lists monitored items when you join a raid. Expiry warnings work solo, in parties, and in raids. Items that share a buff share one setting and show the last matched item name.
+
 ## Version 2.2.3
 
 Switch targets and come back to see the time remaining on your debuffs. Timers keep counting down while you're away, and dismissed warnings stay dismissed. The addon checks that the effect is still visible before showing it again.

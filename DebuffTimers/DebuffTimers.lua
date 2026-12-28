@@ -136,6 +136,14 @@ local function read(i)
 end
 -- Player auras supply their own remaining time, including talent modifiers.
 local playerEffects={}
+local function playerBuffName(slot)
+ tip:SetOwner(UIParent,"ANCHOR_NONE")
+ tip:ClearLines()
+ tip:SetPlayerBuff(slot)
+ local name=DebuffTimersScanTextLeft1:GetText()
+ tip:Hide()
+ return name
+end
 local function scanPlayer()
  local wanted=false
  for _,x in ipairs(spells) do
@@ -147,11 +155,7 @@ local function scanPlayer()
  for i=0,31 do
   local slot=GetPlayerBuff(i,"HELPFUL")
   if not slot or slot<0 then break end
-  tip:SetOwner(UIParent,"ANCHOR_NONE")
-  tip:ClearLines()
-  tip:SetPlayerBuff(slot)
-  local name=DebuffTimersScanTextLeft1:GetText()
-  tip:Hide()
+  local name=playerBuffName(slot)
   local x=byName[name]
   if x and x.selfOnly and db.on[name] then
    local left=GetPlayerBuffTimeLeft(slot) or 0
@@ -374,8 +378,9 @@ local function button(p,s,x,y,w,fn)
  b:SetText(s) b:SetScript("OnClick",fn)
  return b
 end
+local options
 local function toggle()
- if menu:IsShown() then menu:Hide() else menu:Show() end
+ if options:IsShown() then options:Hide() else options:Show() end
 end
 local previewStart,testButton
 local samples={
@@ -754,7 +759,9 @@ local function profileUI()
  end)
  button(editor,"Close",223,-151,103,function() editor:Hide() end)
 end
-local function ui()
+local consumables
+-- Keep each builder below the vanilla client's limit of 32 upvalues.
+local function buildTimerWindow()
  window=box("DebuffTimersWindow",282,32,-130)
  window:SetScript("OnDragStart",startTimerDrag)
  window:SetScript("OnDragStop",finishTimerDrag)
@@ -766,17 +773,40 @@ local function ui()
  setup=button(window,"Setup",0,-4,65,toggle)
  setup:ClearAllPoints()
  setup:SetPoint("TOPRIGHT",window,"TOPRIGHT",-6,-4)
- local useColumns=table.getn(spells)>11
- local rows=table.getn(spells)
- if useColumns then rows=math.ceil(rows/2) end
- menu=box("DebuffTimersOptions",useColumns and 460 or 320,307+26*rows,70)
- menu:SetFrameStrata("DIALOG")
- menu:ClearAllPoints()
- menu:SetPoint("CENTER",UIParent,"CENTER",-225,0)
- if menu.SetClampedToScreen then menu:SetClampedToScreen(true) end
+end
+local function buildTabs(useColumns,rows)
+ options=box("DebuffTimersOptions",useColumns and 460 or 320,336+26*rows,70)
+ options:SetFrameStrata("DIALOG")
+ options:ClearAllPoints()
+ options:SetPoint("CENTER",UIParent,"CENTER",-225,0)
+ if options.SetClampedToScreen then options:SetClampedToScreen(true) end
+ local function page()
+  local p=CreateFrame("Frame",nil,options)
+  p:SetPoint("TOPLEFT",options,"TOPLEFT",0,-29)
+  p:SetPoint("BOTTOMRIGHT",options,"BOTTOMRIGHT",0,0)
+  return p
+ end
+ menu=page()
+ local consumes=page()
+ local timersTab,consumesTab
+ local function selectTab(showConsumes)
+  if showConsumes then
+   menu:Hide() consumes:Show()
+   timersTab:Enable() consumesTab:Disable()
+  else
+   consumes:Hide() menu:Show()
+   consumesTab:Enable() timersTab:Disable()
+  end
+ end
+ timersTab=button(options,"Timers",12,-6,144,function() selectTab(false) end)
+ consumesTab=button(options,"Consumables",160,-6,148,function() selectTab(true) end)
+ selectTab(false)
+ table.insert(UISpecialFrames,"DebuffTimersOptions")
+ return consumes
+end
+local function buildTimerControls(useColumns,rows)
  testButton=button(menu,"Test",250,-9,58,toggleTest)
  menu:SetScript("OnHide",function() editor:Hide() stopTest() end)
- table.insert(UISpecialFrames,"DebuffTimersOptions")
  label(menu,"GameFontNormalLarge",14,-13):SetText("Debuff Timers  |cff64dfcc"..class.."|r")
  profileUI()
  for i,x in ipairs(spells) do
@@ -847,10 +877,24 @@ local function ui()
  backgroundRow(window,"timerBG","Timer color",y-49,.035,.055,.085)
  backgroundRow(warning,"warningBG","Warning color",y-74,.16,.04,.025)
 end
+local function ui()
+ buildTimerWindow()
+ local rows=table.getn(spells)
+ local useColumns=rows>11
+ if useColumns then rows=math.ceil(rows/2) end
+ local consumes=buildTabs(useColumns,rows)
+ buildTimerControls(useColumns,rows)
+ consumables=DebuffTimersConsumables(db,consumes,rows+5,box,label,button,say,playerBuffName)
+ button(consumes,"Done",246,-274-26*rows,60,toggle)
+end
 local function capacity()
  return 32
 end
 local function command(msg)
+ if msg=="consumes" or string.find(msg,"^consumes%s") then
+  consumables.command(string.gsub(msg,"^consumes%s*",""))
+  return
+ end
  local _,_,requested=string.find(msg,"^profile%s+(.+)$")
  if msg=="profile" then say("Profiles  "..table.concat(names(),", ").."  |  Active  "..db.profile) return end
  if requested then
@@ -912,7 +956,7 @@ local function init()
  end
  ready=true
  render()
- if not db.started then db.started=true menu:Show() end
+ if not db.started then db.started=true options:Show() end
  say("Use /dt for "..class.." timers.")
 end
 -- Without aura events, inferred refreshes require a previously owned aura.
@@ -1025,6 +1069,8 @@ local function combat(msg)
  end
 end
 f:RegisterEvent("PLAYER_LOGIN")
+f:RegisterEvent("RAID_ROSTER_UPDATE")
+f:RegisterEvent("BAG_UPDATE")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("PLAYER_LOGOUT")
 f:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1040,7 +1086,9 @@ f:RegisterEvent("CHAT_MSG_SPELL_PERIODIC_HOSTILEPLAYER_DAMAGE")
 f:SetScript("OnEvent",function()
  if event=="PLAYER_LOGIN" then if not ready then init() end return end
  if not ready then return end
- if event=="AURA_CAST_ON_OTHER" then auraCast(arg1,arg2,arg3,arg8)
+ if event=="RAID_ROSTER_UPDATE" then consumables.raid()
+ elseif event=="BAG_UPDATE" then consumables.bagUpdate()
+ elseif event=="AURA_CAST_ON_OTHER" then auraCast(arg1,arg2,arg3,arg8)
  elseif event=="PLAYER_ENTERING_WORLD" then parked={} reset() restoreNextFrame=true
  elseif event=="PLAYER_LOGOUT" then finishTimerDrag() finishDrag()
  elseif event=="PLAYER_REGEN_DISABLED" then stopTest()
@@ -1059,6 +1107,7 @@ f:SetScript("OnUpdate",function()
   placeWarning()
  end
  elapsed=elapsed+arg1
+ if consumables then consumables.update(arg1) end
  if elapsed>=0.1 then
   elapsed=0
   if GetTime()>=nextTalentCheck then updateTalents() pruneTargets(GetTime()) end

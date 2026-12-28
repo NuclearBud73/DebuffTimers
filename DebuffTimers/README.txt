@@ -1,4 +1,4 @@
-Debuff Timers 2.2.3 | English OctoWoW 1.12 | Standalone
+Debuff Timers 2.2.9 | English OctoWoW 1.12 | Standalone
 
 Install
 Close the game. Replace the DebuffTimers folder in Interface/AddOns. Check
@@ -7,6 +7,44 @@ Disable OctoTimers if present. For full caster tracking, use SuperWoW and
 Nampower with NP_EnableAuraCastEvents enabled. No other addon is required.
 Settings are per character. Existing selections are retained. New entries
 start unchecked unless previously selected as custom timers of the same name.
+
+Consumable reminders
+Open /dt and select the Consumables tab. Enable Consumable reminders
+(off by default). Choose Monitor or Ignore
+when a recognized timed buff first appears, including buffs already active
+when you enable reminders. Both answers persist across profiles for this
+character. Use the - and + buttons beside Warn at to choose 1 to 60 minutes
+remaining, or select the 5 min or 10 min preset. The default is 5 minutes.
+This setting applies to all monitored buffs on this character. A screen and
+chat warning appears once per application, immediately if already within
+the selected time. Changing the time does not repeat a warning already sent.
+Prompts and expiry warnings work solo, in parties and in raids. Only joining
+a raid group (or loading in a raid) shows the saved list automatically.
+The Consumables tab lists all saved choices alphabetically. Check a buff to
+monitor it or uncheck it to stop reminders without removing it. Click the
+minus button at the right of a row to remove that saved choice. This leaves
+the buff active. Recognized buffs can prompt again on their next use or
+after a UI reload if still active. Use the
+arrows to change pages. The main checkbox pauses all reminders without
+changing your selections. Only checked buffs appear in raid reminders and
+the /dt consumes chat list. Use the Timers tab for debuff settings.
+
+Prompts, lists and warnings show item names when available. For example,
+Agility defaults to Elixir of Agility. The addon matches new effects to
+recent bag count changes using names, icons and timing. Items that give
+the same buff share one choice and show the last matched item. When no
+match is available, common effects use an estimated item name and other
+effects keep their buff name. Existing choices carry over automatically.
+
+Detection uses common English buff names and potion icons. A shared icon
+may prompt for another effect. Instant items and weapon enchants without
+a timed player buff are outside this tracker. For custom effects use the
+exact buff tooltip name, including capitalization. Examples follow.
+  /dt consumes watch Well Fed     enables reminders and saves this buff
+  /dt consumes ignore Well Fed    stops reminders and future prompts
+  /dt consumes forget Well Fed    resets the choice for automatic detection
+  /dt consumes off               pauses reminders while keeping choices
+  /dt consumes on                resumes reminders
 
 Window positions
 Use /dt and Test to show both windows. Unlock them and drag each into place.
